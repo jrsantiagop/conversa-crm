@@ -1,7 +1,19 @@
 import type { Metadata } from "next";
+import { Inter } from "next/font/google";
 import "./globals.css";
 import { AppShell } from "@/components/AppShell";
 import { getSnapshot } from "@/lib/snapshot";
+
+/**
+ * Inter se embebe en el bundle en tiempo de build: la app no depende de las
+ * fuentes instaladas en el sistema operativo del usuario.
+ */
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-sans",
+  display: "swap",
+  fallback: ["system-ui", "sans-serif"],
+});
 
 export const metadata: Metadata = {
   title: "Conversa CRM",
@@ -20,8 +32,8 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   }
 
   return (
-    <html lang="es">
-      <body>
+    <html lang="es" className={inter.variable}>
+      <body className={inter.className}>
         <AppShell unread={unread}>{children}</AppShell>
       </body>
     </html>
