@@ -30,6 +30,7 @@ correcto · `FALLIDA` = ejecutada con resultado incorrecto.
 | F-09 | Tipos y build | `npm run typecheck` y `npm run build` | APROBADA | `tsc --noEmit` sin errores; `next build` completó 17 rutas + middleware |
 | F-10 | Persistencia completa (contacto → conversación → mensaje → etiqueta → nota → recarga) | Script E2E: crear todo, re-login y verificar | APROBADA | `persiste contacto: true` · `persiste tag: true` · `persiste nota: true` · `mensajes: 200 2 persiste prueba: true` |
 | F-11 | Modo humano/automático | `PATCH /api/conversations/[id]` con `mode` | APROBADA | `modo humano 200` · `modo automatico 200` |
+| F-12 | Persistencia en producción | Crear contacto en Vercel, cerrar sesión, volver a entrar y verificar | APROBADA | `login 200` · `crear contacto 201` · `re-login 200 — persiste Prod Persist: true` (nota: `storage=local` es efímero entre deploys hasta configurar Supabase) |
 
 ---
 
@@ -57,7 +58,7 @@ correcto · `FALLIDA` = ejecutada con resultado incorrecto.
 | S-03 | Comparación en tiempo constante | Casos de `safeEqual` / `validateApiKey` | APROBADA | `ok - safeEqual: equal strings` (+3) · `ok - validateApiKey: accepted and rejected keys` |
 | S-04 | Límite de tamaño de cuerpo | Casos de `assertBodySize` | APROBADA | `ok - assertBodySize: within and over the byte limit` (+1) |
 | S-05 | Errores sin fuga de valores | Caso de `readRequiredEnv` y `maskSecret` | APROBADA | `ok - readRequiredEnv: clear error without leaking values` · `ok - maskSecret: reveals only the last four characters` |
-| S-06 | Cabeceras de seguridad en producción | `curl -sI <URL>/api/health` y revisar las cabeceras de `vercel.json` | PENDIENTE | _(verificar tras el deploy en Vercel)_ |
+| S-06 | Cabeceras de seguridad en producción | `curl -sI <URL>/api/health` y revisar las cabeceras de `vercel.json` | APROBADA | `Strict-Transport-Security: max-age=31536000` · `X-Content-Type-Options: nosniff` en `https://conversa-crm-six.vercel.app/api/health` |
 | S-07 | Sin secretos en el repositorio | Revisar que `.env`, `.env.local` y claves `service_role` no estén versionados | APROBADA | `.gitignore` excluye `.env*`; solo `.env.example` sin valores está versionado; no aparece ninguna clave `service_role` |
 | S-08 | Rotación ante exposición | Confirmar el procedimiento de rotación documentado en `.env.example` | APROBADA | documentado en `.env.example` (líneas de advertencia) |
 | S-09 | Acceso no autenticado rechazado | `GET/POST` a endpoints protegidos sin cookie | APROBADA | `GET /api/contacts: 401` · `GET /api/dashboard: 401` · `POST /api/contacts: 401` · `PATCH /api/conversations/x: 401` |
@@ -72,18 +73,18 @@ correcto · `FALLIDA` = ejecutada con resultado incorrecto.
 | --- | --- | --- | --- | --- |
 | D-01 | Migraciones aplicadas | Ejecutar `0001_init.sql` y `0002_auth_and_collaboration.sql` en orden | PENDIENTE | _(requiere proyecto Supabase)_ |
 | D-02 | Cadena pooler configurada | `DATABASE_URL` apunta al transaction pooler (puerto 6543) | PENDIENTE | _(configurar en Vercel)_ |
-| D-03 | Variables obligatorias en Vercel | Según `DEPLOYMENT.md`, sin mostrar valores | PENDIENTE | _(configurar en Vercel)_ |
-| D-04 | `/api/health` tras el deploy | `curl -s <URL>/api/health` → `status: ok` | PENDIENTE | _(ejecutar tras el deploy)_ |
-| D-05 | Integración de GitHub activa | Vercel → Project Settings → Git, repo conectado | PENDIENTE | _(requiere conectar GitHub en la cuenta de Vercel)_ |
+| D-03 | Variables obligatorias en Vercel | Según `DEPLOYMENT.md`, sin mostrar valores | APROBADA | Configuradas en Production: `AUTH_SECRET`, `CREDENTIALS_ENCRYPTION_KEY`, `API_KEY`, `SEED_ADMIN_PASSWORD`, `NEXT_PUBLIC_APP_URL` (valores ocultos en CLI) |
+| D-04 | `/api/health` tras el deploy | `curl -s <URL>/api/health` → `status: ok` | APROBADA | `GET /api/health — HTTP 200, storage=local` en `https://conversa-crm-six.vercel.app` |
+| D-05 | Integración de GitHub activa | Vercel → Project Settings → Git, repo conectado | PENDIENTE | _(requiere conectar GitHub en la cuenta de Vercel; bloquea `vercel git connect`)_ |
 | D-06 | Repositorio privado | Verificar visibilidad del repo (cambio requiere autorización del propietario) | FALLIDA | El repo `jrsantiagop/conversa-crm` es **público**; cambiarlo a privado requiere autorización explícita del propietario |
-| D-07 | Smoke test contra la URL desplegada | `node scripts/smoke-test.mjs https://<domino>` | PENDIENTE | _(ejecutar tras el deploy)_ |
-| D-08 | Logs de Vercel revisados | Project → Logs / Runtime Logs tras las pruebas | PENDIENTE | _(revisar tras el deploy)_ |
+| D-07 | Smoke test contra la URL desplegada | `node scripts/smoke-test.mjs https://<domino>` | APROBADA | `Result: 8/8 passed, 0/8 failed` contra `https://conversa-crm-six.vercel.app` |
+| D-08 | Logs de Vercel revisados | Project → Logs / Runtime Logs tras las pruebas | PENDIENTE | _(revisar en el dashboard de Vercel)_ |
 
 ---
 
 ## Resultado final
 
-- Pruebas aprobadas: **25**
+- Pruebas aprobadas: **30**
 - Pruebas fallidas: **1** (D-06: repositorio público, requiere decisión del propietario)
-- Pruebas pendientes: **11** (requieren Supabase, variables en Vercel, token real de Telegram y segundo dispositivo)
-- Conclusión: el CRM pasa todas las pruebas funcionales, de persistencia, contratos y seguridad en local. Los pendientes dependen de configuración externa (Supabase, Vercel env, Telegram bot), documentada paso a paso en `DEPLOYMENT.md`.
+- Pruebas pendientes: **7** (Supabase/DATABASE_URL, integración GitHub↔Vercel, token real de Telegram, segundo dispositivo físico, motor con OpenAI, logs de Vercel)
+- Conclusión: el CRM está **desplegado y funcionando** en `https://conversa-crm-six.vercel.app` con login, persistencia, seguridad y smoke test 8/8 aprobados en producción. El almacenamiento actual es `local` (efímero entre deploys): la persistencia permanente exige configurar Supabase siguiendo `DEPLOYMENT.md`. La prueba real de Telegram queda pendiente del Bot Token.
