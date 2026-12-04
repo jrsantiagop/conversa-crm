@@ -19,14 +19,20 @@ import type {
   Conversation,
   Deal,
   Inbox,
+  IntegrationSetting,
+  InternalNote,
   KnowledgeArticle,
   Message,
   Store,
+  Tag,
   Task,
+  Team,
+  TeamMember,
   User,
+  WebhookEvent,
   Workspace,
 } from "../types";
-import { createSeedData } from "./seed";
+import { createSeedData, DEFAULT_OWNER_ID } from "./seed";
 
 export interface StoreData {
   workspaces: Workspace[];
@@ -38,6 +44,12 @@ export interface StoreData {
   articles: KnowledgeArticle[];
   deals: Deal[];
   tasks: Task[];
+  teams: Team[];
+  teamMembers: TeamMember[];
+  tags: Tag[];
+  notes: InternalNote[];
+  webhookEvents: WebhookEvent[];
+  integrationSettings: IntegrationSetting[];
 }
 
 /**
@@ -86,9 +98,18 @@ async function withLock<T>(task: () => Promise<T>): Promise<T> {
 
 function normalizeData(raw: Partial<StoreData> | null | undefined): StoreData {
   const seed = createSeedData();
+  const users = Array.isArray(raw?.users) ? raw.users : seed.users;
+
+  // Migración suave: un store creado antes de la autenticación no tenía hash.
+  const owner = users.find((user) => user.id === DEFAULT_OWNER_ID);
+  const seedOwner = seed.users.find((user) => user.id === DEFAULT_OWNER_ID);
+  if (owner && !owner.passwordHash && seedOwner?.passwordHash) {
+    owner.passwordHash = seedOwner.passwordHash;
+  }
+
   return {
     workspaces: Array.isArray(raw?.workspaces) ? raw.workspaces : seed.workspaces,
-    users: Array.isArray(raw?.users) ? raw.users : seed.users,
+    users,
     contacts: Array.isArray(raw?.contacts) ? raw.contacts : seed.contacts,
     inboxes: Array.isArray(raw?.inboxes) ? raw.inboxes : seed.inboxes,
     conversations: Array.isArray(raw?.conversations) ? raw.conversations : seed.conversations,
@@ -96,6 +117,14 @@ function normalizeData(raw: Partial<StoreData> | null | undefined): StoreData {
     articles: Array.isArray(raw?.articles) ? raw.articles : seed.articles,
     deals: Array.isArray(raw?.deals) ? raw.deals : seed.deals,
     tasks: Array.isArray(raw?.tasks) ? raw.tasks : seed.tasks,
+    teams: Array.isArray(raw?.teams) ? raw.teams : seed.teams,
+    teamMembers: Array.isArray(raw?.teamMembers) ? raw.teamMembers : seed.teamMembers,
+    tags: Array.isArray(raw?.tags) ? raw.tags : seed.tags,
+    notes: Array.isArray(raw?.notes) ? raw.notes : seed.notes,
+    webhookEvents: Array.isArray(raw?.webhookEvents) ? raw.webhookEvents : seed.webhookEvents,
+    integrationSettings: Array.isArray(raw?.integrationSettings)
+      ? raw.integrationSettings
+      : seed.integrationSettings,
   };
 }
 
@@ -175,6 +204,14 @@ export class LocalStore implements Store {
     return runWrite((data) => upsertById(data.users, clone(user)));
   }
 
+  async getUserByEmail(email: string): Promise<User | null> {
+    const normalized = typeof email === "string" ? email.trim().toLowerCase() : "";
+    if (!normalized) return null;
+    return runRead(
+      (data) => data.users.find((user) => user.email.trim().toLowerCase() === normalized) ?? null,
+    );
+  }
+
   async listConversations(workspaceId: string): Promise<Conversation[]> {
     return runRead((data) =>
       data.conversations
@@ -232,6 +269,12 @@ export class LocalStore implements Store {
 
   async upsertContact(contact: Contact): Promise<Contact> {
     return runWrite((data) => upsertById(data.contacts, clone(contact)));
+  }
+
+  async deleteContact(id: string): Promise<void> {
+    await runWrite((data) => {
+      data.contacts = data.contacts.filter((contact) => contact.id !== id);
+    });
   }
 
   async listInboxes(workspaceId: string): Promise<Inbox[]> {
@@ -303,6 +346,131 @@ export class LocalStore implements Store {
 
   async upsertTask(task: Task): Promise<Task> {
     return runWrite((data) => upsertById(data.tasks, clone(task)));
+  }
+
+  // -- Teams ----------------------------------------------------------------
+
+  async listTeams(workspaceId: string): Promise<Team[]> {
+    return runRead((data) =>
+      data.teams
+        .filter((team) => team.workspaceId === workspaceId)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    );
+  }
+
+  async upsertTeam(team: Team): Promise<Team> {
+    return runWrite((data) => {
+      // UNIQUE (workspace_id, name): replace a record with the same natural key.
+      const duplicate = data.teams.find(
+        (item) => item.workspaceId === team.workspaceId && item.name === team.name && item.id !== team.id,
+      );
+      if (duplicate) data.teams = data.teams.filter((item) => item.id !== duplicate.id);
+      return upsertById(data.teams, clone(team));
+    });
+  }
+
+  async listTeamMembers(workspaceId: string): Promise<TeamMember[]> {
+    return runRead((data) =>
+      data.teamMembers
+        .filter((member) => member.workspaceId === workspaceId)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    );
+  }
+
+  async upsertTeamMember(member: TeamMember): Promise<TeamMember> {
+    return runWrite((data) => {
+      // UNIQUE (team_id, user_id): one membership per user per team.
+      const duplicate = data.teamMembers.find(
+        (item) => item.teamId === member.teamId && item.userId === member.userId && item.id !== member.id,
+      );
+      if (duplicate) data.teamMembers = data.teamMembers.filter((item) => item.id !== duplicate.id);
+      return upsertById(data.teamMembers, clone(member));
+    });
+  }
+
+  // -- Tags -----------------------------------------------------------------
+
+  async listTags(workspaceId: string): Promise<Tag[]> {
+    return runRead((data) =>
+      data.tags
+        .filter((tag) => tag.workspaceId === workspaceId)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    );
+  }
+
+  async upsertTag(tag: Tag): Promise<Tag> {
+    return runWrite((data) => {
+      const duplicate = data.tags.find(
+        (item) => item.workspaceId === tag.workspaceId && item.name === tag.name && item.id !== tag.id,
+      );
+      if (duplicate) data.tags = data.tags.filter((item) => item.id !== duplicate.id);
+      return upsertById(data.tags, clone(tag));
+    });
+  }
+
+  async deleteTag(id: string): Promise<void> {
+    await runWrite((data) => {
+      data.tags = data.tags.filter((tag) => tag.id !== id);
+    });
+  }
+
+  // -- Internal notes -------------------------------------------------------
+
+  async listNotes(workspaceId: string, conversationId?: string): Promise<InternalNote[]> {
+    return runRead((data) =>
+      data.notes
+        .filter(
+          (note) =>
+            note.workspaceId === workspaceId &&
+            (!conversationId || note.conversationId === conversationId),
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    );
+  }
+
+  async upsertNote(note: InternalNote): Promise<InternalNote> {
+    return runWrite((data) => upsertById(data.notes, clone(note)));
+  }
+
+  // -- Webhook events -------------------------------------------------------
+
+  async listWebhookEvents(workspaceId: string): Promise<WebhookEvent[]> {
+    return runRead((data) =>
+      data.webhookEvents
+        .filter((event) => event.workspaceId === workspaceId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    );
+  }
+
+  async addWebhookEvent(event: WebhookEvent): Promise<WebhookEvent> {
+    return runWrite((data) => {
+      const existing = data.webhookEvents.find((item) => item.id === event.id);
+      if (existing) return existing;
+      const record = clone(event);
+      data.webhookEvents.push(record);
+      return record;
+    });
+  }
+
+  // -- Integration settings -------------------------------------------------
+
+  async listIntegrationSettings(workspaceId: string): Promise<IntegrationSetting[]> {
+    return runRead((data) =>
+      data.integrationSettings
+        .filter((setting) => setting.workspaceId === workspaceId)
+        .sort((a, b) => a.key.localeCompare(b.key)),
+    );
+  }
+
+  async upsertIntegrationSetting(setting: IntegrationSetting): Promise<IntegrationSetting> {
+    return runWrite((data) => {
+      // UNIQUE (workspace_id, key): one configuration row per integration key.
+      const duplicate = data.integrationSettings.find(
+        (item) => item.workspaceId === setting.workspaceId && item.key === setting.key && item.id !== setting.id,
+      );
+      if (duplicate) data.integrationSettings = data.integrationSettings.filter((item) => item.id !== duplicate.id);
+      return upsertById(data.integrationSettings, clone(setting));
+    });
   }
 }
 

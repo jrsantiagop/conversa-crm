@@ -17,6 +17,17 @@ export type ChannelType =
 export type ConversationStatus = "open" | "pending" | "resolved" | "snoozed";
 export type Priority = "low" | "normal" | "high" | "urgent";
 export type Role = "owner" | "admin" | "agent" | "viewer";
+export type AutomationMode = "automatic" | "human";
+export type DealStage =
+  | "new"
+  | "contacted"
+  | "interested"
+  | "quote_sent"
+  | "negotiation"
+  | "won"
+  | "lost";
+export type IntegrationStatus = "connected" | "pending" | "error" | "coming_soon";
+export type WebhookEventStatus = "pending" | "delivered" | "failed";
 
 export interface Workspace {
   id: string;
@@ -31,6 +42,9 @@ export interface User {
   email: string;
   role: Role;
   avatarUrl?: string;
+  /** scrypt hash: "scrypt:<salt>:<hash>". Nunca se envía al navegador. */
+  passwordHash?: string;
+  createdAt?: string;
 }
 
 export interface Contact {
@@ -80,6 +94,8 @@ export interface Conversation {
   assigneeId?: string;
   labels: string[];
   unread: boolean;
+  /** "human" bloquea respuestas automáticas de n8n/bot; por defecto "automatic". */
+  mode?: AutomationMode;
   lastMessageAt: string;
   createdAt: string;
   updatedAt: string;
@@ -181,12 +197,76 @@ export interface OutboundResult {
   error?: string;
 }
 
+export interface Team {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeamMember {
+  id: string;
+  workspaceId: string;
+  teamId: string;
+  userId: string;
+  role: "lead" | "member";
+  createdAt: string;
+}
+
+export interface Tag {
+  id: string;
+  workspaceId: string;
+  name: string;
+  color: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Nota privada del equipo. Nunca se envía al cliente. */
+export interface InternalNote {
+  id: string;
+  workspaceId: string;
+  conversationId?: string;
+  contactId?: string;
+  authorId: string;
+  authorName?: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface WebhookEvent {
+  id: string;
+  workspaceId: string;
+  event: string;
+  source: string;
+  payload: Record<string, unknown>;
+  status: WebhookEventStatus;
+  error?: string;
+  createdAt: string;
+  processedAt?: string;
+}
+
+export interface IntegrationSetting {
+  id: string;
+  workspaceId: string;
+  /** Clave única: "telegram", "n8n", "api", "whatsapp", etc. */
+  key: string;
+  config: Record<string, unknown>;
+  status: IntegrationStatus;
+  lastCheckedAt?: string;
+  lastError?: string;
+  updatedAt: string;
+}
+
 /** Interfaz de persistencia. Implementaciones: local JSON y Postgres. */
 export interface Store {
   listWorkspaces(): Promise<Workspace[]>;
   upsertWorkspace(workspace: Workspace): Promise<Workspace>;
   listUsers(): Promise<User[]>;
   upsertUser(user: User): Promise<User>;
+  getUserByEmail(email: string): Promise<User | null>;
 
   listConversations(workspaceId: string): Promise<Conversation[]>;
   getConversation(id: string): Promise<Conversation | null>;
@@ -199,6 +279,7 @@ export interface Store {
   listContacts(workspaceId: string): Promise<Contact[]>;
   getContact(id: string): Promise<Contact | null>;
   upsertContact(contact: Contact): Promise<Contact>;
+  deleteContact(id: string): Promise<void>;
 
   listInboxes(workspaceId: string): Promise<Inbox[]>;
   getInbox(id: string): Promise<Inbox | null>;
@@ -212,4 +293,22 @@ export interface Store {
   upsertDeal(deal: Deal): Promise<Deal>;
   listTasks(workspaceId: string): Promise<Task[]>;
   upsertTask(task: Task): Promise<Task>;
+
+  listTeams(workspaceId: string): Promise<Team[]>;
+  upsertTeam(team: Team): Promise<Team>;
+  listTeamMembers(workspaceId: string): Promise<TeamMember[]>;
+  upsertTeamMember(member: TeamMember): Promise<TeamMember>;
+
+  listTags(workspaceId: string): Promise<Tag[]>;
+  upsertTag(tag: Tag): Promise<Tag>;
+  deleteTag(id: string): Promise<void>;
+
+  listNotes(workspaceId: string, conversationId?: string): Promise<InternalNote[]>;
+  upsertNote(note: InternalNote): Promise<InternalNote>;
+
+  listWebhookEvents(workspaceId: string): Promise<WebhookEvent[]>;
+  addWebhookEvent(event: WebhookEvent): Promise<WebhookEvent>;
+
+  listIntegrationSettings(workspaceId: string): Promise<IntegrationSetting[]>;
+  upsertIntegrationSetting(setting: IntegrationSetting): Promise<IntegrationSetting>;
 }

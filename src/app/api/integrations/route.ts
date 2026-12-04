@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isPrincipal, requireApiUser } from "@/app/api/_lib/auth";
 import { CHANNEL_DEFINITIONS } from "@/channels/definitions";
 import { encryptCredentials } from "@/lib/crypto";
 import { getStore } from "@/lib/db";
@@ -9,6 +10,9 @@ import type { Inbox } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  const auth = await requireApiUser(request);
+  if (!isPrincipal(auth)) return auth;
+
   const body = (await request.json()) as {
     inboxId?: string;
     name?: string;

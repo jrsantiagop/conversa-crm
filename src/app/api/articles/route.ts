@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isPrincipal, requireApiUser } from "@/app/api/_lib/auth";
 import { getStore } from "@/lib/db";
 import { newId, workspaceId } from "@/lib/utils";
 import type { KnowledgeArticle } from "@/lib/types";
@@ -6,6 +7,9 @@ import type { KnowledgeArticle } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  const auth = await requireApiUser(request);
+  if (!isPrincipal(auth)) return auth;
+
   const body = (await request.json()) as {
     title?: string;
     content?: string;
@@ -34,6 +38,9 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const auth = await requireApiUser(request);
+  if (!isPrincipal(auth)) return auth;
+
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
   if (!id) return NextResponse.json({ error: "Falta id" }, { status: 400 });

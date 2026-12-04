@@ -5,17 +5,24 @@ import { getSnapshot } from "@/lib/snapshot";
 
 export const metadata: Metadata = {
   title: "Conversa CRM",
-  description: "CRM conversacional propio: un solo inbox para todos tus canales",
+  description: "Un solo inbox para todos tus canales",
 };
 
 export const dynamic = "force-dynamic";
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const snapshot = await getSnapshot();
+  let unread = 0;
+  try {
+    const snapshot = await getSnapshot();
+    unread = snapshot.counts.unread;
+  } catch {
+    unread = 0;
+  }
+
   return (
     <html lang="es">
       <body>
-        <AppShell unread={snapshot.counts.unread}>{children}</AppShell>
+        <AppShell unread={unread}>{children}</AppShell>
       </body>
     </html>
   );

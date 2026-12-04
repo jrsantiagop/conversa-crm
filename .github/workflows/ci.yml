@@ -31,5 +31,11 @@ jobs:
       - name: Comprobar tipos
         run: npm run typecheck
 
+      - name: Pruebas de seguridad
+        run: node --experimental-strip-types tests/security.test.ts
+
+      - name: Pruebas de contrato
+        run: node --experimental-strip-types tests/contract.test.ts
+
       - name: Build de producción
         run: npm run build

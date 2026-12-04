@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isPrincipal, requireApiUser } from "@/app/api/_lib/auth";
 import { generateReplyDetailed } from "@/engine/handler";
 import { getStore } from "@/lib/db";
 import { workspaceId } from "@/lib/utils";
@@ -6,9 +7,12 @@ import { workspaceId } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireApiUser(request);
+  if (!isPrincipal(auth)) return auth;
+
   const { id } = await context.params;
   const store = getStore();
   const wsId = workspaceId();

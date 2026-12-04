@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isPrincipal, requireApiUser } from "@/app/api/_lib/auth";
 import { getStore } from "@/lib/db";
 import { newId, workspaceId } from "@/lib/utils";
 import type { Deal, Task } from "@/lib/types";
@@ -6,6 +7,9 @@ import type { Deal, Task } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  const auth = await requireApiUser(request);
+  if (!isPrincipal(auth)) return auth;
+
   const body = (await request.json()) as {
     kind?: "deal" | "task";
     title?: string;

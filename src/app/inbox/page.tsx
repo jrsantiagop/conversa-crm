@@ -4,5 +4,12 @@ import { getSnapshot } from "@/lib/snapshot";
 export const dynamic = "force-dynamic";
 
 export default async function InboxPage() {
-  return <InboxClient snapshot={await getSnapshot()} />;
+  const snapshot = await getSnapshot();
+  return (
+    <InboxClient
+      conversations={snapshot.conversations}
+      counts={snapshot.counts}
+      users={snapshot.users.map(({ id, name, email, role }) => ({ id, name, email, role }))}
+    />
+  );
 }

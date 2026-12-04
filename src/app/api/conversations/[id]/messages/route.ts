@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isPrincipal, requireApiUser } from "@/app/api/_lib/auth";
 import { sendViaChannel } from "@/channels/registry";
 import { decryptInboxCredentials } from "@/lib/crypto";
 import { getStore } from "@/lib/db";
@@ -8,9 +9,12 @@ import type { Message } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireApiUser(request);
+  if (!isPrincipal(auth)) return auth;
+
   const { id } = await context.params;
   const store = getStore();
   const conversation = await store.getConversation(id);
@@ -23,6 +27,9 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  const auth = await requireApiUser(request);
+  if (!isPrincipal(auth)) return auth;
+
   const { id } = await context.params;
   const body = (await request.json()) as { body?: string; authorName?: string };
   const text = body.body?.trim();

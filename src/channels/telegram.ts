@@ -28,7 +28,11 @@ import {
   stringValue,
   toIsoTimestamp,
 } from "./types";
-import { safeEqual } from "./crypto";
+// Comparación en tiempo constante del módulo de seguridad compartido.
+// La ruta dedicada `/api/webhooks/telegram` valida la cabecera con la misma
+// primitiva antes de normalizar; aquí se mantiene la verificación del adaptador
+// para el webhook genérico `/api/webhooks/[channel]`.
+import { safeEqual } from "@/lib/security";
 
 const SECRET_HEADER = "x-telegram-bot-api-secret-token";
 const TELEGRAM_API = "https://api.telegram.org";

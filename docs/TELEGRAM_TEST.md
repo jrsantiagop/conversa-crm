@@ -1,151 +1,136 @@
 # Prueba real de Telegram con Conversa CRM
 
-Guía para conectar un bot de Telegram, recibir mensajes en la bandeja del CRM y responder desde ella. No se necesita ningún SDK ni servicio externo: solo el Bot API de Telegram y `fetch`.
+Guía para conectar un bot de Telegram, recibir mensajes en la bandeja del CRM, publicarlos en n8n y responder desde la bandeja. No se necesita SDK: solo Telegram Bot API y `fetch`.
+
+> **Ruta dedicada:** `https://<tu-dominio>/api/webhooks/telegram` (en local, `http://localhost:3000/api/webhooks/telegram`).
+> Esta ruta tiene prioridad sobre la genérica `/api/webhooks/[channel]` y **exige secreto** en todas las peticiones.
 
 ## 1. Requisitos
 
-- Node.js >= 20.9 (para `node --env-file`).
-- El proyecto instalado (`npm install` ya hecho) y `npm run dev` funcionando.
-- Acceso a Telegram desde el navegador o la app de escritorio.
-- Para la prueba con el bot real, una URL HTTPS pública (túnel) o un despliegue. Para simular el webhook no hace falta túnel.
+1. Node.js >= 20.9 y dependencias ya instaladas (`npm install`); no hace falta reinstalar nada.
+2. `npm run dev` funcionando en `http://localhost:3000`.
+3. Un bot creado con @BotFather y acceso a Telegram.
+4. Para el bot real, una URL HTTPS pública (túnel o despliegue). Para simular el webhook no hace falta túnel.
+5. Un inbox de canal `telegram` activo en `/integraciones`.
 
-## 2. Crear el bot y obtener el token
+## 2. Crear el bot y el secreto
 
-1. En Telegram, abre el chat con **@BotFather**.
-2. Envía `/newbot` y sigue las instrucciones: nombre visible y username único (debe terminar en `bot`).
-3. BotFather devolverá un token parecido a `123456789:AA...`. **Cópialo y no lo compartas ni lo pegues en issues, capturas o logs.**
-4. Envía `/setprivacy` a BotFather y elige `Disable` si quieres que el bot reciba **todos** los mensajes de los grupos donde esté (en chats privados no hace falta).
+1. Abre el chat con **@BotFather**, envía `/newbot` y guarda el token que te devuelve (parecido a `<token-de-botfather>`). **No lo pegues en issues, capturas ni logs.**
+2. Envía `/setprivacy` y elige `Disable` si quieres recibir todos los mensajes de grupos. En chats privados no hace falta.
+3. Genera un secreto propio, largo y aleatorio, por ejemplo con `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. En esta guía se llama `<SECRETO_TELEGRAM>`; nunca es un token real.
 
-El token se usa en dos sitios: las credenciales del inbox y el script de configuración del webhook.
+El secreto debe estar **en un solo lugar** y coincidir con el `secret_token` registrado en Telegram:
 
-## 3. Configurar las credenciales
+- variables de entorno: `TELEGRAM_WEBHOOK_SECRET=<SECRETO_TELEGRAM>`; o
+- credencial `secretToken` del inbox en `/integraciones` (se guarda cifrada; requiere `CREDENTIALS_ENCRYPTION_KEY`).
 
-Puedes hacerlo de dos formas. Elige **una**:
+Si configuras ambos, gana la credencial del inbox. La ruta dedicada falla en cerrado si no hay secreto: responde `503`.
 
-### Opción A: desde la UI (`/integraciones`)
+## 3. Configurar credenciales y arrancar
 
-Abre la tarjeta de Telegram e introduce:
+1. Copia `.env.example` a `.env.local` y completa, como mínimo:
 
-| Campo | Valor | Obligatorio |
-| --- | --- | --- |
-| `botToken` | El token de BotFather | Sí |
-| `secretToken` | Una cadena larga y aleatoria inventada por ti | No (recomendado) |
-| `defaultChatId` | Tu chat id numérico | No (útil como destinatario por defecto) |
+   ```dotenv
+   DEFAULT_WORKSPACE_ID=default
+   CREDENTIALS_ENCRYPTION_KEY=<clave-de-cifrado-de-32-bytes-en-hex>
+   TELEGRAM_BOT_TOKEN=<token-de-botfather>
+   TELEGRAM_WEBHOOK_SECRET=<SECRETO_TELEGRAM>
+   N8N_WEBHOOK_URL=https://<tu-n8n>/webhook/crm-telegram-message
+   API_KEY=<clave-compartida-con-n8n>
+   ```
 
-Si la app guarda credenciales cifradas, asegúrate de tener `CREDENTIALS_ENCRYPTION_KEY` en `.env.local` (genera una con `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
+2. Arranca la app: `npm run dev`.
+3. En `/integraciones`, revisa la tarjeta de Telegram: `botToken` y `secretToken` deben coincidir con lo anterior. `defaultChatId` es opcional (destinatario por defecto).
+4. Comprueba que la ruta existe con la verificación GET del paso 4.
 
-### Opción B: desde `.env.local`
+## 4. Verificar el webhook con GET
 
-Copia `.env.example` a `.env.local` y añade/completa:
+1. La ruta acepta el secreto por query (`?secret_token=`) o por cabecera `X-Telegram-Bot-Api-Secret-Token`:
 
-```dotenv
-TELEGRAM_BOT_TOKEN=
-TELEGRAM_WEBHOOK_SECRET=
-TELEGRAM_DEFAULT_CHAT_ID=
-```
+   ```bash
+   curl "http://localhost:3000/api/webhooks/telegram?secret_token=<SECRETO_TELEGRAM>"
+   ```
 
-`TELEGRAM_WEBHOOK_SECRET` debe ser **exactamente el mismo** valor que `secretToken` si usas la opción A. El adaptador exige la cabecera `x-telegram-bot-api-secret-token` cuando hay secreto configurado; si no hay secreto, no valida nada.
+2. Respuesta esperada: `{"ok":true}`. **La respuesta nunca contiene el secreto**, ni siquiera en errores.
+3. Sin secreto o con un valor distinto: `401 {"error":"No autorizado"}`.
+4. Sin secreto configurado en el servidor: `503 {"error":"Telegram no configurado: falta TELEGRAM_WEBHOOK_SECRET"}`.
 
-## 4. Levantar la aplicación
+> Telegram no usa este GET como handshake; es una comprobación manual del despliegue. El envío real siempre es POST con la cabecera secreta.
 
-```bash
-npm run dev
-```
+## 5. Registrar el webhook con el script existente
 
-Comprueba que la app responde en `http://localhost:3000` y que existe un inbox de canal `telegram` activo (se crea desde `/integraciones`).
+1. Expón el puerto 3000 con un túnel HTTPS, por ejemplo `ngrok http 3000`. La URL pública será `https://<tu-tunel>.ngrok-free.app/api/webhooks/telegram`.
+2. Desde la raíz del proyecto ejecuta el script que ya existe (no lo reconstruyas):
 
-## 5. Exponer el webhook (prueba real)
+   ```bash
+   node --env-file=.env.local scripts/telegram-setup.mjs https://<tu-tunel>.ngrok-free.app/api/webhooks/telegram
+   ```
 
-Telegram solo acepta URLs HTTPS públicas. Para un entorno local usa un túnel, por ejemplo:
+3. El script llama a `getMe` y `setWebhook` con `allowed_updates: ["message","edited_message"]` y, si existe, `secret_token`. Imprime el username del bot, **nunca el token**.
+4. Comprueba el estado con:
 
-```bash
-ngrok http 3000
-# o: cloudflared tunnel --url http://localhost:3000
-```
+   ```bash
+   curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo"
+   ```
 
-La URL del webhook será la del túnel más la ruta canónica:
+### ⚠️ No compartir el bot entre CRM y n8n
 
-```
-https://<tu-tunel>.ngrok-free.app/api/webhooks/telegram
-```
+Un mismo bot **no debe tener su webhook apuntando al CRM y a n8n a la vez**: el último `setWebhook` sobrescribe el anterior y dejarás de recibir mensajes en uno de los dos sitios. El script siempre llama a `setWebhook` sin preguntar: úsalo solo cuando seas consciente de ese cambio. Para cambiar de destino, ejecuta primero `deleteWebhook` y después registra la nueva URL; para volver al CRM, ejecuta el script de nuevo. Si usas n8n como orquestador, la integración correcta es **Telegram → CRM → n8n** (el CRM publica `message.created`), no Telegram → n8n directamente.
 
-Cada vez que reinicies el túnel cambia la URL: vuelve a ejecutar el paso 6.
+## 6. Probar con un mensaje real
 
-## 6. Registrar el webhook con el script
+1. Abre un chat con el bot y envía `/start` y luego `Hola, probando el CRM`.
+2. El mensaje aparece en la bandeja como contacto de Telegram con nombre, texto y conversación creada.
+3. La respuesta del webhook debe ser similar a:
 
-Desde la raíz del proyecto, con el token ya disponible en el entorno:
+   ```json
+   {
+     "ok": true,
+     "update_id": 100001,
+     "contactId": "cont_...",
+     "conversationId": "conv_...",
+     "messageId": "msg_...",
+     "automation_mode": "automatic",
+     "n8n": "delivered"
+   }
+   ```
 
-```bash
-node --env-file=.env.local scripts/telegram-setup.mjs https://<tu-tunel>.ngrok-free.app/api/webhooks/telegram
-```
+4. Repite exactamente el mismo mensaje: Telegram enviará otro `update_id`, pero si reenvías el **mismo** `update_id` verás `{"ok":true,"duplicate":true}` y no se creará nada nuevo.
+5. Mensajes sin `text` ni `caption` (sticker, foto sin texto) responden `{"ok":true,"ignored":true}` y no se registran.
 
-También puedes pasar la URL por variable en lugar de argumento:
+## 7. Modo humano vs. automático
 
-```bash
-TELEGRAM_WEBHOOK_URL=https://<tu-tunel>.ngrok-free.app/api/webhooks/telegram \
-  node --env-file=.env.local scripts/telegram-setup.mjs
-```
+1. En `automatic` (valor por defecto cuando `conversation.mode` no está definido), el CRM publica el contrato `message.created` en `N8N_WEBHOOK_URL` con la cabecera `x-api-key`. El resultado queda en el `WebhookEvent` (`status: delivered` o `failed` + `error`).
+2. En `human`, el CRM **solo registra** el mensaje: no llama a n8n y no envía respuesta automática. La respuesta incluye `"n8n":"skipped"`.
+3. El motor conversacional del CRM tampoco responde automáticamente en esta ruta (`autoReply:false`): las respuestas las decide n8n o un operador desde la bandeja.
 
-El script llama a `getMe` (verifica el token) y a `setWebhook` (registra la URL, `allowed_updates` y, si existe, `secret_token`). Imprime el username del bot y el resultado, **nunca el token**. Si algo falla, muestra un error legible y termina con código de salida `1`.
+## 8. Verificar la respuesta saliente desde la bandeja
 
-Para comprobar el estado del webhook en cualquier momento:
+El endpoint existente `POST /api/conversations/[id]/messages` ya llama a `sendViaChannel`; con Telegram usa `sendMessage` con `chat_id` = `contact.externalIds.telegram` (o `defaultChatId` como respaldo).
 
-```bash
-curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo"
-```
+1. Copia el `conversationId` del paso 6.
+2. Ejecuta:
 
-## 7. Probar con un mensaje real
+   ```bash
+   curl -X POST "http://localhost:3000/api/conversations/<CONVERSATION_ID>/messages" \
+     -H "content-type: application/json" \
+     -d '{"body":"Respuesta de prueba desde el CRM","authorName":"Operador"}'
+   ```
 
-1. Abre un chat con tu bot en Telegram y envía `/start` y luego, por ejemplo, `Hola, probando el CRM`.
-2. El bot debe responder (si el auto-respuesta está activo) y el mensaje debe aparecer en la bandeja de conversaciones del CRM como un contacto con el nombre de Telegram y el texto enviado.
-3. Responde desde la bandeja. El CRM envía `sendMessage` con `chat_id` = el id externo del contacto; si no hay destinatario, usa `defaultChatId`.
-4. Verifica que la respuesta llega al chat de Telegram y que el mensaje queda registrado en la conversación.
+3. Revisa el campo `delivery`: debe ser `{"delivered":true,"externalMessageId":"..."}`.
+4. Comprueba que el mensaje llega al chat de Telegram y que aparece en `GET /api/conversations/<CONVERSATION_ID>/messages`.
+5. Si `delivery.delivered` es `false`, el propio `delivery.error` indica la causa (credenciales, `chat_id` o permisos del bot). Telegram exige que el usuario haya iniciado el chat con `/start` antes de que el bot pueda escribirle.
 
-> Si el bot no puede escribirte, recuerda que en Telegram **el usuario debe iniciar la conversación** antes de que el bot pueda enviarle mensajes.
+## 9. Simular el webhook sin Telegram
 
-## 8. Simular el webhook sin Telegram
-
-Útil para probar la normalización sin túnel. El siguiente payload usa IDs de ejemplo (no son reales):
-
-```json
-{
-  "update_id": 100001,
-  "message": {
-    "message_id": 42,
-    "from": {
-      "id": 987654321,
-      "is_bot": false,
-      "first_name": "Ana",
-      "last_name": "Pérez",
-      "username": "ana_test",
-      "language_code": "es"
-    },
-    "chat": {
-      "id": 987654321,
-      "first_name": "Ana",
-      "type": "private"
-    },
-    "date": 1730000000,
-    "text": "Hola, quiero probar el CRM"
-  }
-}
-```
-
-Guárdalo como `simular-telegram.mjs` en la raíz del proyecto (bórralo después) y ejecútalo con `node simular-telegram.mjs`:
+Guarda esto como `simular-telegram.mjs` en la raíz (bórralo después). Los IDs son de ejemplo:
 
 ```js
 const payload = {
   update_id: 100001,
   message: {
     message_id: 42,
-    from: {
-      id: 987654321,
-      is_bot: false,
-      first_name: "Ana",
-      last_name: "Pérez",
-      username: "ana_test",
-      language_code: "es",
-    },
+    from: { id: 987654321, is_bot: false, first_name: "Ana", last_name: "Pérez" },
     chat: { id: 987654321, first_name: "Ana", type: "private" },
     date: 1730000000,
     text: "Hola, quiero probar el CRM",
@@ -153,7 +138,6 @@ const payload = {
 };
 
 const headers = { "content-type": "application/json" };
-// Solo si configuraste secretToken / TELEGRAM_WEBHOOK_SECRET:
 if (process.env.TELEGRAM_WEBHOOK_SECRET) {
   headers["x-telegram-bot-api-secret-token"] = process.env.TELEGRAM_WEBHOOK_SECRET;
 }
@@ -163,42 +147,34 @@ const response = await fetch("http://localhost:3000/api/webhooks/telegram", {
   headers,
   body: JSON.stringify(payload),
 });
-
 console.log(response.status, await response.text());
 ```
 
-Con el secreto cargado desde `.env.local`:
+Ejecútalo con `node --env-file=.env.local simular-telegram.mjs`. Repetir la ejecución con el mismo `update_id` debe devolver `duplicate:true`. Para probar un mensaje editado, cambia `message` por `edited_message`.
 
-```bash
-node --env-file=.env.local simular-telegram.mjs
-```
-
-Una respuesta `{"ok":true,"conversationId":"...",...}` confirma que el mensaje se normalizó y se persistió. Si devuelve `{"ok":true,"ignored":true}`, revisa el secreto, el formato del payload y que el mensaje tenga `text` o `caption`.
-
-También puedes probar un mensaje editado cambiando la clave `message` por `edited_message`. Los mensajes sin texto (fotos sin caption, stickers, etc.) se ignoran.
-
-## 9. Troubleshooting
+## 10. Troubleshooting
 
 | Síntoma | Causa probable | Solución |
 | --- | --- | --- |
-| `Error: getMe: Unauthorized` en el script | Token incorrecto o revocado | Genera uno nuevo con `/token` en BotFather y actualiza las credenciales. |
-| El script dice `Falta TELEGRAM_BOT_TOKEN` | Variable no visible | Usa `node --env-file=.env.local ...` o exporta la variable antes de llamar. Requiere Node >= 20.9. |
-| `La URL del webhook debe usar HTTPS` | URL local `http://` | Usa un túnel HTTPS o un despliegue. |
-| Telegram responde `Bad Request: can't parse URL` | URL mal formada o inalcanzable | Comprueba la URL con `getWebhookInfo` y vuelve a ejecutar el script. |
-| La respuesta del webhook es `ignored: true` | Falta la cabecera secreta, el secreto no coincide, no hay `message`/`edited_message` o no hay texto | Añade `x-telegram-bot-api-secret-token` con el mismo valor configurado y usa un payload con `text`. |
-| `Canal no configurado` (404) | No hay inbox activo de canal `telegram` | Crea/habilita el inbox desde `/integraciones`. |
-| Llega el mensaje entrante pero falla la respuesta | Falta `chat_id` o el bot no puede escribir al usuario | Configura `defaultChatId` o verifica que el usuario inició la conversación con `/start`. |
-| Deja de llegar nada tras reiniciar el túnel | La URL del webhook cambió | Ejecuta de nuevo el script de setup con la nueva URL. |
-| El bot responde en grupos que no debería | Privacy mode activo | Usa `/setprivacy` con BotFather para desactivarlo. |
+| `401 {"error":"No autorizado"}` | Falta `X-Telegram-Bot-Api-Secret-Token`, no coincide, o se usó GET sin `?secret_token=` | Usa exactamente el mismo valor que `TELEGRAM_WEBHOOK_SECRET` (o `secretToken` del inbox). |
+| `503 Telegram no configurado` | No hay secreto configurado | Define `TELEGRAM_WEBHOOK_SECRET` o la credencial `secretToken`. |
+| `404 Canal no configurado` | No hay inbox activo de canal `telegram` | Crea/habilita el inbox desde `/integraciones`. |
+| `{"ok":true,"ignored":true}` | Payload sin `message`/`edited_message` o sin `text`/`caption` | Envía un mensaje con texto; las fotos sin caption se ignoran. |
+| `{"ok":true,"duplicate":true}` | `update_id` ya registrado | Comportamiento esperado; cambia el `update_id` para simular un mensaje nuevo. |
+| `"n8n":"failed"` con `n8nError` | `N8N_WEBHOOK_URL` caído, `API_KEY` distinto o timeout de 8 s | Revisa la URL del workflow importado y que n8n use la misma `API_KEY`; consulta `docs/N8N_INTEGRATION.md`. |
+| `"n8n":"skipped"` | `conversation.mode === "human"` o falta `N8N_WEBHOOK_URL` | Cambia el modo de la conversación o configura la URL de n8n. |
+| `delivery.delivered:false` al responder | Falta `botToken`, `chat_id` inválido o el usuario no inició el chat | Configura credenciales/`defaultChatId` y pide al usuario que envíe `/start`. |
+| Deja de llegar nada tras ejecutar n8n | El bot tiene el webhook apuntando a n8n | Usa un solo destino: Telegram → CRM → n8n. `deleteWebhook` y vuelve a ejecutar `scripts/telegram-setup.mjs`. |
+| `getMe: Unauthorized` | Token inválido o revocado | Genera uno nuevo con `/token` en BotFather y actualiza las credenciales. |
 
-### Comandos útiles de verificación
+### Comandos útiles
 
 ```bash
-# Ver token, URL, secret y últimos errores de entrega
+# Ver URL, secreto configurado y errores recientes (nunca imprime el secreto)
 curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo"
 
-# Quitar el webhook (para volver a getUpdates)
+# Quitar el webhook (volver a getUpdates)
 curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/deleteWebhook"
 ```
 
-Sustituye siempre el token por la variable de entorno; no pegues el token literal en la terminal ni en la documentación.
+Sustituye siempre los valores literales por variables de entorno; no pegues tokens ni secretos reales en la terminal, la documentación ni un issue.

@@ -15,14 +15,20 @@ import type {
   Conversation,
   Deal,
   Inbox,
+  IntegrationSetting,
+  InternalNote,
   KnowledgeArticle,
   Message,
   Store,
+  Tag,
   Task,
+  Team,
+  TeamMember,
   User,
+  WebhookEvent,
   Workspace,
 } from "../types";
-import { createSeedData } from "./seed";
+import { createSeedData, DEFAULT_OWNER_ID } from "./seed";
 
 type Row = Record<string, unknown>;
 
@@ -127,6 +133,8 @@ function mapUser(row: Row): User {
     email: asString(row.email),
     role: asString(row.role) as User["role"],
     avatarUrl: asOptionalString(row.avatar_url),
+    passwordHash: asOptionalString(row.password_hash),
+    createdAt: asOptionalString(row.created_at),
   };
 }
 
@@ -170,6 +178,7 @@ function mapConversation(row: Row): Conversation {
     assigneeId: asOptionalString(row.assignee_id),
     labels: asJson<string[]>(row.labels, []),
     unread: asBool(row.unread),
+    mode: row.mode == null ? "automatic" : (asString(row.mode) as Conversation["mode"]),
     lastMessageAt: asString(row.last_message_at),
     createdAt: asString(row.created_at),
     updatedAt: asString(row.updated_at),
@@ -237,6 +246,79 @@ function mapTask(row: Row): Task {
   };
 }
 
+function mapTeam(row: Row): Team {
+  return {
+    id: asString(row.id),
+    workspaceId: asString(row.workspace_id),
+    name: asString(row.name),
+    description: asOptionalString(row.description),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapTeamMember(row: Row): TeamMember {
+  return {
+    id: asString(row.id),
+    workspaceId: asString(row.workspace_id),
+    teamId: asString(row.team_id),
+    userId: asString(row.user_id),
+    role: asString(row.role) as TeamMember["role"],
+    createdAt: asString(row.created_at),
+  };
+}
+
+function mapTag(row: Row): Tag {
+  return {
+    id: asString(row.id),
+    workspaceId: asString(row.workspace_id),
+    name: asString(row.name),
+    color: asString(row.color),
+    createdAt: asString(row.created_at),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
+function mapNote(row: Row): InternalNote {
+  return {
+    id: asString(row.id),
+    workspaceId: asString(row.workspace_id),
+    conversationId: asOptionalString(row.conversation_id),
+    contactId: asOptionalString(row.contact_id),
+    authorId: asString(row.author_id),
+    authorName: asOptionalString(row.author_name),
+    body: asString(row.body),
+    createdAt: asString(row.created_at),
+  };
+}
+
+function mapWebhookEvent(row: Row): WebhookEvent {
+  return {
+    id: asString(row.id),
+    workspaceId: asString(row.workspace_id),
+    event: asString(row.event),
+    source: asString(row.source),
+    payload: asJson<Record<string, unknown>>(row.payload, {}),
+    status: asString(row.status) as WebhookEvent["status"],
+    error: asOptionalString(row.error),
+    createdAt: asString(row.created_at),
+    processedAt: asOptionalString(row.processed_at),
+  };
+}
+
+function mapIntegrationSetting(row: Row): IntegrationSetting {
+  return {
+    id: asString(row.id),
+    workspaceId: asString(row.workspace_id),
+    key: asString(row.key),
+    config: asJson<Record<string, unknown>>(row.config, {}),
+    status: asString(row.status) as IntegrationSetting["status"],
+    lastCheckedAt: asOptionalString(row.last_checked_at),
+    lastError: asOptionalString(row.last_error),
+    updatedAt: asString(row.updated_at),
+  };
+}
+
 export class PostgresStore implements Store {
   // -- Workspaces -----------------------------------------------------------
 
@@ -268,17 +350,34 @@ export class PostgresStore implements Store {
 
   async upsertUser(user: User): Promise<User> {
     const row = await one(
-      `INSERT INTO users (id, name, email, role, avatar_url)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO users (id, name, email, role, avatar_url, password_hash, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (id) DO UPDATE SET
          name = EXCLUDED.name,
          email = EXCLUDED.email,
          role = EXCLUDED.role,
-         avatar_url = EXCLUDED.avatar_url
+         avatar_url = EXCLUDED.avatar_url,
+         password_hash = EXCLUDED.password_hash,
+         created_at = EXCLUDED.created_at
        RETURNING *`,
-      [user.id, user.name, user.email, user.role, nullable(user.avatarUrl)],
+      [
+        user.id,
+        user.name,
+        user.email,
+        user.role,
+        nullable(user.avatarUrl),
+        nullable(user.passwordHash),
+        nullable(user.createdAt),
+      ],
     );
     return mapUser(requireRow(row));
+  }
+
+  async getUserByEmail(email: string): Promise<User | null> {
+    const normalized = typeof email === "string" ? email.trim() : "";
+    if (!normalized) return null;
+    const row = await one("SELECT * FROM users WHERE lower(email) = lower($1) LIMIT 1", [normalized]);
+    return row ? mapUser(row) : null;
   }
 
   // -- Conversations --------------------------------------------------------
@@ -300,8 +399,8 @@ export class PostgresStore implements Store {
     const row = await one(
       `INSERT INTO conversations (
          id, workspace_id, inbox_id, channel, contact_id, subject, status, priority,
-         assignee_id, labels, unread, last_message_at, created_at, updated_at, metadata
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+         assignee_id, labels, unread, mode, last_message_at, created_at, updated_at, metadata
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
        ON CONFLICT (id) DO UPDATE SET
          workspace_id = EXCLUDED.workspace_id,
          inbox_id = EXCLUDED.inbox_id,
@@ -313,6 +412,7 @@ export class PostgresStore implements Store {
          assignee_id = EXCLUDED.assignee_id,
          labels = EXCLUDED.labels,
          unread = EXCLUDED.unread,
+         mode = EXCLUDED.mode,
          last_message_at = EXCLUDED.last_message_at,
          created_at = EXCLUDED.created_at,
          updated_at = EXCLUDED.updated_at,
@@ -330,6 +430,7 @@ export class PostgresStore implements Store {
         nullable(conversation.assigneeId),
         json(conversation.labels),
         conversation.unread,
+        conversation.mode ?? "automatic",
         conversation.lastMessageAt,
         conversation.createdAt,
         conversation.updatedAt,
@@ -431,6 +532,10 @@ export class PostgresStore implements Store {
       ],
     );
     return mapContact(requireRow(row));
+  }
+
+  async deleteContact(id: string): Promise<void> {
+    await rows("DELETE FROM contacts WHERE id = $1", [id]);
   }
 
   // -- Inboxes --------------------------------------------------------------
@@ -608,6 +713,202 @@ export class PostgresStore implements Store {
     );
     return mapTask(requireRow(row));
   }
+
+  // -- Teams ----------------------------------------------------------------
+
+  async listTeams(workspaceId: string): Promise<Team[]> {
+    const result = await rows("SELECT * FROM teams WHERE workspace_id = $1 ORDER BY name ASC", [
+      workspaceId,
+    ]);
+    return result.map(mapTeam);
+  }
+
+  async upsertTeam(team: Team): Promise<Team> {
+    const row = await one(
+      `INSERT INTO teams (id, workspace_id, name, description, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (workspace_id, name) DO UPDATE SET
+         id = EXCLUDED.id,
+         description = EXCLUDED.description,
+         created_at = EXCLUDED.created_at,
+         updated_at = EXCLUDED.updated_at
+       RETURNING *`,
+      [
+        team.id,
+        team.workspaceId,
+        team.name,
+        nullable(team.description),
+        team.createdAt,
+        team.updatedAt,
+      ],
+    );
+    return mapTeam(requireRow(row));
+  }
+
+  async listTeamMembers(workspaceId: string): Promise<TeamMember[]> {
+    const result = await rows(
+      "SELECT * FROM team_members WHERE workspace_id = $1 ORDER BY created_at ASC",
+      [workspaceId],
+    );
+    return result.map(mapTeamMember);
+  }
+
+  async upsertTeamMember(member: TeamMember): Promise<TeamMember> {
+    const row = await one(
+      `INSERT INTO team_members (id, workspace_id, team_id, user_id, role, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (team_id, user_id) DO UPDATE SET
+         id = EXCLUDED.id,
+         workspace_id = EXCLUDED.workspace_id,
+         role = EXCLUDED.role,
+         created_at = EXCLUDED.created_at
+       RETURNING *`,
+      [member.id, member.workspaceId, member.teamId, member.userId, member.role, member.createdAt],
+    );
+    return mapTeamMember(requireRow(row));
+  }
+
+  // -- Tags -----------------------------------------------------------------
+
+  async listTags(workspaceId: string): Promise<Tag[]> {
+    const result = await rows("SELECT * FROM tags WHERE workspace_id = $1 ORDER BY name ASC", [
+      workspaceId,
+    ]);
+    return result.map(mapTag);
+  }
+
+  async upsertTag(tag: Tag): Promise<Tag> {
+    const row = await one(
+      `INSERT INTO tags (id, workspace_id, name, color, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (workspace_id, name) DO UPDATE SET
+         id = EXCLUDED.id,
+         color = EXCLUDED.color,
+         created_at = EXCLUDED.created_at,
+         updated_at = EXCLUDED.updated_at
+       RETURNING *`,
+      [tag.id, tag.workspaceId, tag.name, tag.color, tag.createdAt, tag.updatedAt],
+    );
+    return mapTag(requireRow(row));
+  }
+
+  async deleteTag(id: string): Promise<void> {
+    await rows("DELETE FROM tags WHERE id = $1", [id]);
+  }
+
+  // -- Internal notes -------------------------------------------------------
+
+  async listNotes(workspaceId: string, conversationId?: string): Promise<InternalNote[]> {
+    const sql = conversationId
+      ? `SELECT * FROM internal_notes
+         WHERE workspace_id = $1 AND conversation_id = $2 ORDER BY created_at DESC`
+      : "SELECT * FROM internal_notes WHERE workspace_id = $1 ORDER BY created_at DESC";
+    const params = conversationId ? [workspaceId, conversationId] : [workspaceId];
+    const result = await rows(sql, params);
+    return result.map(mapNote);
+  }
+
+  async upsertNote(note: InternalNote): Promise<InternalNote> {
+    const row = await one(
+      `INSERT INTO internal_notes (
+         id, workspace_id, conversation_id, contact_id, author_id, author_name, body, created_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (id) DO UPDATE SET
+         workspace_id = EXCLUDED.workspace_id,
+         conversation_id = EXCLUDED.conversation_id,
+         contact_id = EXCLUDED.contact_id,
+         author_id = EXCLUDED.author_id,
+         author_name = EXCLUDED.author_name,
+         body = EXCLUDED.body,
+         created_at = EXCLUDED.created_at
+       RETURNING *`,
+      [
+        note.id,
+        note.workspaceId,
+        nullable(note.conversationId),
+        nullable(note.contactId),
+        note.authorId,
+        nullable(note.authorName),
+        note.body,
+        note.createdAt,
+      ],
+    );
+    return mapNote(requireRow(row));
+  }
+
+  // -- Webhook events -------------------------------------------------------
+
+  async listWebhookEvents(workspaceId: string): Promise<WebhookEvent[]> {
+    const result = await rows(
+      "SELECT * FROM webhook_events WHERE workspace_id = $1 ORDER BY created_at DESC",
+      [workspaceId],
+    );
+    return result.map(mapWebhookEvent);
+  }
+
+  async addWebhookEvent(event: WebhookEvent): Promise<WebhookEvent> {
+    const row = await one(
+      `INSERT INTO webhook_events (
+         id, workspace_id, event, source, payload, status, error, created_at, processed_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (id) DO NOTHING
+       RETURNING *`,
+      [
+        event.id,
+        event.workspaceId,
+        event.event,
+        event.source,
+        json(event.payload ?? {}),
+        event.status,
+        nullable(event.error),
+        event.createdAt,
+        nullable(event.processedAt),
+      ],
+    );
+    if (row) return mapWebhookEvent(row);
+
+    // Repeated delivery with the same id returns the original row (idempotency).
+    const existing = await one("SELECT * FROM webhook_events WHERE id = $1 LIMIT 1", [event.id]);
+    if (existing) return mapWebhookEvent(existing);
+    throw new Error("[conversa-crm] Webhook event insert returned no row.");
+  }
+
+  // -- Integration settings -------------------------------------------------
+
+  async listIntegrationSettings(workspaceId: string): Promise<IntegrationSetting[]> {
+    const result = await rows(
+      "SELECT * FROM integration_settings WHERE workspace_id = $1 ORDER BY key ASC",
+      [workspaceId],
+    );
+    return result.map(mapIntegrationSetting);
+  }
+
+  async upsertIntegrationSetting(setting: IntegrationSetting): Promise<IntegrationSetting> {
+    const row = await one(
+      `INSERT INTO integration_settings (
+         id, workspace_id, key, config, status, last_checked_at, last_error, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (workspace_id, key) DO UPDATE SET
+         id = EXCLUDED.id,
+         config = EXCLUDED.config,
+         status = EXCLUDED.status,
+         last_checked_at = EXCLUDED.last_checked_at,
+         last_error = EXCLUDED.last_error,
+         updated_at = EXCLUDED.updated_at
+       RETURNING *`,
+      [
+        setting.id,
+        setting.workspaceId,
+        setting.key,
+        json(setting.config ?? {}),
+        setting.status,
+        nullable(setting.lastCheckedAt),
+        nullable(setting.lastError),
+        setting.updatedAt,
+      ],
+    );
+    return mapIntegrationSetting(requireRow(row));
+  }
 }
 
 let cachedStore: PostgresStore | null = null;
@@ -622,8 +923,8 @@ export function getPostgresStore(): PostgresStore {
 let seedPromise: Promise<void> | null = null;
 
 /**
- * Seeds the default workspace, owner and 9 disabled inboxes when the database
- * is empty. Needs schema.sql to be applied first.
+ * Seeds the default workspace, owner, inboxes, teams, tags and fictional demo
+ * contacts when the database is empty. Needs schema.sql to be applied first.
  */
 export function seedPostgresIfEmpty(): Promise<void> {
   if (!isConfigured()) return Promise.resolve();
@@ -636,10 +937,21 @@ export function seedPostgresIfEmpty(): Promise<void> {
   return seedPromise;
 }
 
+/** Seeds one table only when it is empty. `table` always comes from runSeed's allow-list. */
+async function seedCollection<T>(
+  table: string,
+  records: T[],
+  write: (record: T) => Promise<unknown>,
+): Promise<boolean> {
+  const result = await getPool().query(`SELECT 1 FROM ${table} LIMIT 1`);
+  if ((result.rowCount ?? 0) > 0) return false;
+  for (const record of records) await write(record);
+  return true;
+}
+
 async function runSeed(): Promise<void> {
   try {
-    const result = await getPool().query("SELECT 1 FROM workspaces LIMIT 1");
-    if ((result.rowCount ?? 0) > 0) return;
+    await getPool().query("SELECT 1 FROM workspaces LIMIT 1");
   } catch (error) {
     console.error(
       "[conversa-crm] Could not inspect the database. Apply src/lib/db/schema.sql before seeding.",
@@ -650,8 +962,40 @@ async function runSeed(): Promise<void> {
 
   const seed = createSeedData();
   const store = getPostgresStore();
-  for (const workspace of seed.workspaces) await store.upsertWorkspace(workspace);
-  for (const user of seed.users) await store.upsertUser(user);
-  for (const inbox of seed.inboxes) await store.upsertInbox(inbox);
-  console.info("[conversa-crm] Seeded default workspace, owner user and 9 disabled inboxes.");
+  const seeded: string[] = [];
+
+  if (await seedCollection("workspaces", seed.workspaces, (item) => store.upsertWorkspace(item))) {
+    seeded.push("workspace");
+  }
+  if (await seedCollection("users", seed.users, (item) => store.upsertUser(item))) {
+    seeded.push("owner user");
+  }
+  if (await seedCollection("inboxes", seed.inboxes, (item) => store.upsertInbox(item))) {
+    seeded.push("9 disabled inboxes");
+  }
+  if (await seedCollection("teams", seed.teams, (item) => store.upsertTeam(item))) {
+    seeded.push("2 demo teams");
+  }
+  if (await seedCollection("team_members", seed.teamMembers, (item) => store.upsertTeamMember(item))) {
+    seeded.push("demo team members");
+  }
+  if (await seedCollection("tags", seed.tags, (item) => store.upsertTag(item))) {
+    seeded.push("3 demo tags");
+  }
+  if (await seedCollection("contacts", seed.contacts, (item) => store.upsertContact(item))) {
+    seeded.push("3 fictional demo contacts");
+  }
+
+  // Un owner preexistente puede no tener hash (seed anterior a la autenticación).
+  const seedOwner = seed.users.find((user) => user.id === DEFAULT_OWNER_ID);
+  if (seedOwner?.passwordHash) {
+    await rows("UPDATE users SET password_hash = $1 WHERE id = $2 AND password_hash IS NULL", [
+      seedOwner.passwordHash,
+      DEFAULT_OWNER_ID,
+    ]);
+  }
+
+  if (seeded.length > 0) {
+    console.info(`[conversa-crm] Seeded: ${seeded.join(", ")}.`);
+  }
 }
