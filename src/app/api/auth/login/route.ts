@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { verifyPassword } from "@/lib/auth";
-import { getStore } from "@/lib/db";
+import { ensureSeeded, getStore } from "@/lib/db";
 import {
   createSessionToken,
   publicUser,
@@ -22,6 +22,9 @@ export async function POST(request: Request) {
   if (!parsed.ok) return parsed.response;
 
   const { email, password } = parsed.data;
+  // Garantiza que la base de datos tenga el usuario propietario antes de
+  // validar credenciales (importante en el primer arranque en producción).
+  await ensureSeeded();
   const store = getStore();
   const user =
     (await store.getUserByEmail(email)) ??
