@@ -80,13 +80,15 @@ correcto · `FALLIDA` = ejecutada con resultado incorrecto.
 | D-07 | Smoke test contra la URL desplegada | `node scripts/smoke-test.mjs https://<domino>` | APROBADA | `Result: 8/8 passed, 0/8 failed` contra `https://conversa-crm-six.vercel.app` (storage=postgres) |
 | D-08 | Logs de Vercel revisados | Project → Logs / Runtime Logs tras las pruebas | PENDIENTE | _(revisar en el dashboard de Vercel)_ |
 | D-09 | Seed en producción | Primer login tras crear la base vacía | APROBADA | Seed: workspace, usuario propietario, inboxes, 2 equipos, 3 etiquetas, 3 contactos demo; login `HTTP 200` y contacto persiste tras re-login |
+| D-10 | Página Configuración | Abrir `/configuracion` desde el menú lateral | APROBADA | Ruta creada (`src/app/configuracion/page.tsx` + `ConfiguracionClient`): `GET /configuracion` → `HTTP 200` en local y en producción con sesión; antes devolvía 404 porque el menú enlazaba a una ruta inexistente |
+| D-11 | Credencial de administrador | Crear usuario y validar acceso y permisos | APROBADA | `POST /api/users` → `201` (rol `admin`, hash scrypt), duplicado → `409`, login → `200 rol=admin`, `GET /api/users` sin `passwordHash`, sin sesión → `401`, credencial demo sigue en `200` |
 
 ---
 
 ## Resultado final
 
-- Fecha de última ejecución: 2026-12-08 (fase Supabase + GitHub↔Vercel)
-- Pruebas aprobadas: **33**
+- Fecha de última ejecución: 2026-12-08 (fase Configuración + usuarios)
+- Pruebas aprobadas: **35**
 - Pruebas fallidas: **1** (D-06: repositorio público, requiere decisión del propietario)
-- Pruebas pendientes: **5** (I-05 Telegram real, I-07 checker de env, I-08 motor con OpenAI, D-08 logs de Vercel)
-- Conclusión: el CRM está desplegado en `https://conversa-crm-six.vercel.app` con **Supabase como base de datos real** (`storage=postgres`), despliegue automático activo por push desde GitHub, login/seed/persistencia verificados en producción y smoke test 8/8. Solo quedan pendientes los pasos que dependen de credenciales externas (Telegram bot, OpenAI).
+- Pruebas pendientes: **4** (I-05 Telegram real, I-07 checker de env, I-08 motor con OpenAI, D-08 logs de Vercel)
+- Conclusión: el CRM está desplegado en `https://conversa-crm-six.vercel.app` con **Supabase como base de datos real** (`storage=postgres`), despliegue automático activo por push desde GitHub, secciones de navegación completas (incluida Configuración), usuario administrador creado y verificado en producción, credencial demo activa, login/seed/persistencia verificados y smoke test 8/8. Solo quedan pendientes los pasos que dependen de credenciales externas (Telegram bot, OpenAI).
