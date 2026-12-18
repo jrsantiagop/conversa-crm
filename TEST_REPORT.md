@@ -81,7 +81,7 @@ correcto · `FALLIDA` = ejecutada con resultado incorrecto.
 | D-08 | Logs de Vercel revisados | Project → Logs / Runtime Logs tras las pruebas | PENDIENTE | _(revisar en el dashboard de Vercel)_ |
 | D-09 | Seed en producción | Primer login tras crear la base vacía | APROBADA | Seed: workspace, usuario propietario, inboxes, 2 equipos, 3 etiquetas, 3 contactos demo; login `HTTP 200` y contacto persiste tras re-login |
 | D-10 | Página Configuración | Abrir `/configuracion` desde el menú lateral | APROBADA | Ruta creada (`src/app/configuracion/page.tsx` + `ConfiguracionClient`): `GET /configuracion` → `HTTP 200` en local y en producción con sesión; antes devolvía 404 porque el menú enlazaba a una ruta inexistente |
-| D-11 | Credencial de administrador | Crear usuario y validar acceso y permisos | APROBADA | `POST /api/users` → `201` (rol `admin`, hash scrypt), duplicado → `409`, login → `200 rol=admin`, `GET /api/users` sin `passwordHash`, sin sesión → `401`, credencial demo sigue en `200` |
+| D-11 | Credencial de administrador | Crear usuario y validar acceso y permisos | APROBADA | `POST /api/users` → `201` (rol `admin`, hash scrypt), duplicado → `409`, login → `200 rol=admin`, `GET /api/users` sin `passwordHash`, sin sesión → `401`, credencial demo sigue en `200`. Email corregido a `jrsantiagop@pcsupportnet.com.mx` con `scripts/fix-admin-email.mjs` (solo cambia el email, no la contraseña): login nuevo → `200 rol=admin`, email antiguo → `401` |
 
 ---
 
